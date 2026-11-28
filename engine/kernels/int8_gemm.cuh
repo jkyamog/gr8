@@ -49,12 +49,28 @@ struct Args
 
 __device__ __forceinline__ void cp16(void* smem_dst, const void* glob_src)
 {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
     const unsigned sa = static_cast<unsigned>(__cvta_generic_to_shared(smem_dst));
     asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" :: "r"(sa), "l"(glob_src));
+#else
+    // Volta has no cp.async: do the same 16 B move in place, so the stage is already complete where cp.async would
+    // have left it in flight. cp_commit / cp_wait below are no-ops there, which keeps the 3-stage pipeline correct.
+    *static_cast<uint4*>(smem_dst) = *static_cast<const uint4*>(glob_src);
+#endif
 }
-__device__ __forceinline__ void cp_commit() { asm volatile("cp.async.commit_group;\n" ::: "memory"); }
+__device__ __forceinline__ void cp_commit()
+{
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+    asm volatile("cp.async.commit_group;\n" ::: "memory");
+#endif
+}
 template <int N>
-__device__ __forceinline__ void cp_wait() { asm volatile("cp.async.wait_group %0;\n" :: "n"(N) : "memory"); }
+__device__ __forceinline__ void cp_wait()
+{
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+    asm volatile("cp.async.wait_group %0;\n" :: "n"(N) : "memory");
+#endif
+}
 
 __device__ __forceinline__ u32 hmul2_u32(u32 a, u32 b)
 {
